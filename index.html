@@ -13,11 +13,6 @@
     padding: 16px;
     color: #1d2b24;
   }
-  .ThemeSwitch{
-    margin: 10px;
-    
-    
-  }
   .card {
     max-width: 480px;
     margin: 0 auto 16px;
@@ -30,7 +25,7 @@
   h2 { font-size: 17px; margin: 0 0 12px; }
   p.hint { color: #667; font-size: 14px; margin: 0 0 16px; }
   label { display: block; font-size: 14px; margin: 12px 0 4px; font-weight: bold; }
-  input, textarea {
+  input, textarea, select {
     width: 100%;
     padding: 10px;
     font-size: 16px;
@@ -80,6 +75,13 @@
   .qty { display: flex; align-items: center; gap: 12px; }
   .qty button { margin: 0; width: 36px; height: 36px; padding: 0; font-size: 20px; }
 
+  /* Product photos */
+  .item-left { display: flex; align-items: center; gap: 12px; }
+  .vendor-top { display: flex; align-items: center; gap: 12px; }
+  .thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: #e3e8e5; display: block; }
+  .photo-preview { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; margin-top: 8px; display: block; }
+  .photo-status { font-size: 13px; color: #667; margin-top: 6px; }
+
   /* Stock badges */
   .badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; margin-left: 8px; font-weight: bold; }
   .badge.ok { background: #e3f4ea; color: #1f8f4e; }
@@ -92,7 +94,7 @@
   .empty { color: #889; font-size: 14px; }
 </style>
 </head>
-<body id="body">
+<body>
 
 <!-- ============ SELLER VIEW: inventory ============ -->
 <div id="vendorView" class="hidden">
@@ -101,7 +103,7 @@
     <p class="hint">Keep track of your stock, and share an order page with your customers.</p>
 
     <label for="shopName">Business name</label>
-    <input id="shopName" placeholder="Type your Business Name here" autocapitalize="words" >
+    <input id="shopName" placeholder="e.g. Mama Ngozi Kitchen">
 
     <label for="shopPhone">Your WhatsApp number</label>
     <input id="shopPhone" type="tel" placeholder="e.g. 08012345678">
@@ -120,7 +122,7 @@
   <div class="card">
     <h2 id="formTitle">Add an item</h2>
     <label for="newName">Item name</label>
-    <input id="newName" placeholder="Type your Item Name here">
+    <input id="newName" placeholder="e.g. Jollof rice (plate)">
     <div class="row">
       <div>
         <label for="newPrice">Price (₦)</label>
@@ -129,10 +131,14 @@
       <div>
         <label for="newStock">In stock</label>
         <input id="newStock" type="number" min="0" inputmode="numeric" placeholder="20">
-        <label for="newImage">Photo link (optional)</label>
-<input id="newImage" placeholder="https://...">
       </div>
     </div>
+    <label for="newPhoto">Photo (optional)</label>
+    <input id="newPhoto" type="file" accept="image/*">
+    <img id="photoPreview" class="photo-preview hidden" alt="Photo preview">
+    <div id="photoStatus" class="photo-status"></div>
+    <button class="secondary small hidden" id="removePhotoBtn" style="margin-top: 8px;">Remove photo</button>
+
     <button class="full" id="addItemBtn">+ Add item</button>
     <button class="secondary full hidden" id="cancelEditBtn">Cancel</button>
   </div>
@@ -166,22 +172,34 @@
   <div class="card">
     <label for="custName">Your name</label>
     <input id="custName" placeholder="Your name">
-<label for="custMode">Delivery or pickup?</label>
-<select id="custMode">
-  <option value="Pickup">Pickup</option>
-  <option value="Delivery">Delivery</option>
-</select>
+
     <label for="custNote">Note (optional)</label>
     <textarea id="custNote" rows="2" placeholder="Delivery address, extra details..."></textarea>
+
+    <label for="custMode">Delivery or pickup?</label>
+    <select id="custMode">
+      <option value="Pickup">Pickup</option>
+      <option value="Delivery">Delivery</option>
+    </select>
 
     <button class="full" id="sendBtn">Send order on WhatsApp</button>
   </div>
 </div>
 
-<script type="text/javascript">
+<script>
 // ---------- Settings ----------
 // An item with this many (or fewer) in stock is marked "Low"
 const LOW_STOCK = 5;
+
+// ---------- Photo settings ----------
+// Your Cloudinary account name and the unsigned upload setting you created
+const CLOUD_NAME = "zf4jcgiq";
+const UPLOAD_PRESET = "shop_photos";
+// Every photo address on Cloudinary starts with this. We only save the part after it,
+// which keeps the shop link short.
+const PHOTO_BASE = "https://res.cloudinary.com/" + CLOUD_NAME + "/image/upload/";
+// Photos are shrunk so the longest side is at most this many pixels (saves data)
+const MAX_PHOTO_SIZE = 800;
 
 // ---------- Helpers ----------
 
@@ -216,13 +234,71 @@ function askNumber(message) {
   return n;
 }
 
+// Build the full address of a small square version of a photo.
+// "path" is the saved part, like v1733/shop/abc.jpg. Returns "" if it looks wrong.
+function photoUrl(path, size) {
+  if (typeof path !== "string" || !/^[A-Za-z0-9_\/.\-]+$/.test(path)) return "";
+  return PHOTO_BASE + "c_fill,w_" + size + ",h_" + size + ",q_auto,f_auto/" + path;
+}
+
+// Shrink a photo before uploading it. Phone photos are huge, and data is costly.
+function resizeImage(file) {
+  return new Promise(function (resolve, reject) {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = function () {
+      const scale = Math.min(1, MAX_PHOTO_SIZE / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.round(img.naturalWidth * scale);
+      const h = Math.round(img.naturalHeight * scale);
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(objectUrl);
+      canvas.toBlob(function (blob) {
+        if (blob) resolve(blob); else reject(new Error("resize failed"));
+      }, "image/jpeg", 0.8);
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("not an image"));
+    };
+    img.src = objectUrl;
+  });
+}
+
+// Send the photo to Cloudinary. Gives back the saved part of its address.
+function uploadPhoto(blob) {
+  const form = new FormData();
+  form.append("file", blob, "photo.jpg");
+  form.append("upload_preset", UPLOAD_PRESET);
+  return fetch("https://api.cloudinary.com/v1_1/" + CLOUD_NAME + "/image/upload", {
+    method: "POST",
+    body: form
+  })
+    .then(function (res) {
+      if (!res.ok) throw new Error("upload failed");
+      return res.json();
+    })
+    .then(function (data) {
+      const url = data.secure_url || "";
+      if (url.indexOf(PHOTO_BASE) !== 0) throw new Error("unexpected answer");
+      return url.slice(PHOTO_BASE.length);
+    });
+}
+
 // The shop data is packed into the link, so no server is needed.
-// Each item is stored as [name, price, stock] to keep the link shorter.
+// Each item is stored as [name, price, stock] (plus the photo path if it has one)
+// to keep the link shorter.
 function encodeShop(shop) {
   const packed = {
     name: shop.name,
     phone: shop.phone,
-    items: shop.items.map(function (item) { return [item.name, item.price, item.stock]; })
+    items: shop.items.map(function (item) {
+      const row = [item.name, item.price, item.stock];
+      if (item.photo) row.push(item.photo);
+      return row;
+    })
   };
   return btoa(encodeURIComponent(JSON.stringify(packed)));
 }
@@ -234,10 +310,10 @@ function decodeShop(text) {
     phone: raw.phone,
     items: raw.items.map(function (item) {
       if (Array.isArray(item)) {
-        return { name: item[0], price: item[1], stock: item[2] };
+        return { name: item[0], price: item[1], stock: item[2], photo: item[3] || "" };
       }
       // Older links had no stock numbers, so there is no limit
-      return { name: item.name, price: item.price, stock: null };
+      return { name: item.name, price: item.price, stock: null, photo: "" };
     })
   };
 }
@@ -268,7 +344,8 @@ function startVendorView() {
     return {
       name: item.name,
       price: Number(item.price),
-      stock: Math.max(0, Math.floor(Number(item.stock) || 0))
+      stock: Math.max(0, Math.floor(Number(item.stock) || 0)),
+      photo: typeof item.photo === "string" ? item.photo : ""
     };
   });
 
@@ -280,6 +357,67 @@ function startVendorView() {
   const addBtn = document.getElementById("addItemBtn");
   const cancelBtn = document.getElementById("cancelEditBtn");
   const formTitle = document.getElementById("formTitle");
+  const newPhoto = document.getElementById("newPhoto");
+  const photoPreview = document.getElementById("photoPreview");
+  const photoStatus = document.getElementById("photoStatus");
+  const removePhotoBtn = document.getElementById("removePhotoBtn");
+
+  // pendingPhoto = the saved address of the photo chosen for the item in the form
+  let pendingPhoto = "";
+  // uploadId lets us ignore an upload that finished after the seller cancelled
+  let uploadId = 0;
+
+  // Show (or hide) the small preview under the photo button
+  function showPhoto() {
+    const url = photoUrl(pendingPhoto, 200);
+    if (url) {
+      photoPreview.src = url;
+      photoPreview.classList.remove("hidden");
+      removePhotoBtn.classList.remove("hidden");
+    } else {
+      photoPreview.removeAttribute("src");
+      photoPreview.classList.add("hidden");
+      removePhotoBtn.classList.add("hidden");
+    }
+  }
+
+  // When the seller picks a photo: shrink it, upload it, remember its address
+  newPhoto.addEventListener("change", function () {
+    const file = newPhoto.files[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      alert("Please choose a photo.");
+      newPhoto.value = "";
+      return;
+    }
+    const myId = ++uploadId;
+    addBtn.disabled = true; // wait until the upload is finished
+    photoStatus.textContent = "Uploading photo...";
+    resizeImage(file)
+      .then(uploadPhoto)
+      .then(function (path) {
+        if (myId !== uploadId) return;
+        pendingPhoto = path;
+        showPhoto();
+        photoStatus.textContent = "Photo ready ✓";
+      })
+      .catch(function () {
+        if (myId !== uploadId) return;
+        photoStatus.textContent = "";
+        alert("The photo could not upload. Check your internet and try again.");
+      })
+      .then(function () {
+        if (myId !== uploadId) return;
+        addBtn.disabled = false;
+        newPhoto.value = "";
+      });
+  });
+
+  removePhotoBtn.addEventListener("click", function () {
+    pendingPhoto = "";
+    photoStatus.textContent = "";
+    showPhoto();
+  });
 
   shopName.value = shop.name;
   shopPhone.value = shop.phone;
@@ -301,6 +439,11 @@ function startVendorView() {
     newName.value = item.name;
     newPrice.value = item.price;
     newStock.value = item.stock;
+    uploadId++; // ignore any upload still running
+    addBtn.disabled = false;
+    pendingPhoto = item.photo || "";
+    photoStatus.textContent = "";
+    showPhoto();
     formTitle.textContent = "Edit item";
     addBtn.textContent = "Save changes";
     cancelBtn.classList.remove("hidden");
@@ -312,6 +455,12 @@ function startVendorView() {
     newName.value = "";
     newPrice.value = "";
     newStock.value = "";
+    uploadId++; // ignore any upload still running
+    addBtn.disabled = false;
+    pendingPhoto = "";
+    newPhoto.value = "";
+    photoStatus.textContent = "";
+    showPhoto();
     formTitle.textContent = "Add an item";
     addBtn.textContent = "+ Add item";
     cancelBtn.classList.add("hidden");
@@ -345,8 +494,13 @@ function startVendorView() {
       const div = document.createElement("div");
       div.className = "item-vendor";
       div.innerHTML =
-        "<div><span class='item-name'></span><span class='badge " + status.cls + "'>" + status.text + "</span></div>" +
-        "<div class='item-price'>" + naira(item.price) + " each · " + item.stock + " in stock</div>" +
+        "<div class='vendor-top'>" +
+          "<div class='photo-slot'></div>" +
+          "<div>" +
+            "<div><span class='item-name'></span><span class='badge " + status.cls + "'>" + status.text + "</span></div>" +
+            "<div class='item-price'>" + naira(item.price) + " each · " + item.stock + " in stock</div>" +
+          "</div>" +
+        "</div>" +
         "<div class='actions'>" +
           "<button class='small sold'>− Sold</button>" +
           "<button class='small restock'>+ Restock</button>" +
@@ -354,6 +508,19 @@ function startVendorView() {
           "<button class='small danger remove'>Remove</button>" +
         "</div>";
       div.querySelector(".item-name").textContent = item.name; // textContent keeps it safe
+
+      // Show the product photo, or take away the empty space if there is none
+      const slot = div.querySelector(".photo-slot");
+      const thumbSrc = photoUrl(item.photo, 112);
+      if (thumbSrc) {
+        const img = document.createElement("img");
+        img.className = "thumb";
+        img.alt = item.name;
+        img.src = thumbSrc;
+        slot.appendChild(img);
+      } else {
+        slot.remove();
+      }
 
       // Sold: take some units out of stock
       div.querySelector(".sold").addEventListener("click", function () {
@@ -408,10 +575,10 @@ function startVendorView() {
     }
     if (editingIndex !== null) {
       // We are editing: replace the old item with the new details
-      shop.items[editingIndex] = { name: name, price: price, stock: stock };
+      shop.items[editingIndex] = { name: name, price: price, stock: stock, photo: pendingPhoto };
     } else {
       // We are adding a brand new item
-      shop.items.push({ name: name, price: price, stock: stock });
+      shop.items.push({ name: name, price: price, stock: stock, photo: pendingPhoto });
     }
     stopEditing();
     save();
@@ -485,9 +652,27 @@ function startCustomerView(shop) {
       const div = document.createElement("div");
       div.className = "item";
       div.innerHTML =
-        "<div><div class='item-name'></div><div class='item-price'>" + naira(item.price) + "</div>" + note + "</div>" +
+        "<div class='item-left'>" +
+          "<div class='photo-slot'></div>" +
+          "<div><div class='item-name'></div><div class='item-price'>" + naira(item.price) + "</div>" + note + "</div>" +
+        "</div>" +
         rightSide;
       div.querySelector(".item-name").textContent = item.name;
+
+      // Show the product photo, or take away the empty space if there is none
+      const slot = div.querySelector(".photo-slot");
+      const thumbSrc = photoUrl(item.photo, 112);
+      if (thumbSrc) {
+        const img = document.createElement("img");
+        img.className = "thumb";
+        img.alt = item.name;
+        img.loading = "lazy";
+        img.src = thumbSrc;
+        img.onerror = function () { slot.remove(); }; // hide it if it cannot load
+        slot.appendChild(img);
+      } else {
+        slot.remove();
+      }
 
       if (!soldOut) {
         div.querySelector(".minus").addEventListener("click", function () {
